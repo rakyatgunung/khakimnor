@@ -97,6 +97,7 @@ const state = {
   sessionId: 0,
   nextResolver: null,
   sleepResolver: null,
+  audioAbort: null,
   wakeLock: null,
   voices: [],
   config: {
@@ -105,12 +106,17 @@ const state = {
     autoNextEnabled: true,
     randomOrder: false,
     speed: 1.0,
+    ttsEngine: "online", // "online" (Norwegia asli via audio) | "browser" (Web Speech API)
     voiceNoURI: "",
     voiceIdURI: "",
   },
 };
 
-let activeUtterance = null; // Mencegah bug Garbage Collection Chrome pada onend
+// Satu elemen Audio dipakai ulang agar diizinkan autoplay terus-menerus di Safari iOS & Chrome Android
+const ttsAudio = new Audio();
+ttsAudio.preload = "auto";
+let audioUnlocked = false;
+let activeUtterance = null;
 let draftConfig = null;
 
 // ==================== STORAGE ====================
@@ -121,7 +127,11 @@ function loadSavedPreferences() {
 
     const savedCfg = localStorage.getItem("khakimnor_config");
     if (savedCfg) {
-      Object.assign(state.config, JSON.parse(savedCfg));
+      const parsed = JSON.parse(savedCfg);
+      Object.assign(state.config, parsed);
+      if (state.config.ttsEngine !== "online" && state.config.ttsEngine !== "browser") {
+        state.config.ttsEngine = "online";
+      }
     }
   } catch (_) {}
 }
@@ -182,7 +192,6 @@ function getTemaListForBidang(bidang) {
   else if (bidang === "Pekerjaan") base = [...TEMA_PEKERJAAN];
   else if (bidang === "Norskprøven") base = [...TEMA_NORSKPROVE];
 
-  // Tambahkan otomatis tema lain yang ada di file .kt jika belum terdaftar
   const fromDb = Object.keys(state.meta?.counts?.[bidang] || {});
   for (const t of fromDb) {
     if (!base.includes(t)) base.push(t);
@@ -353,7 +362,6 @@ function renderCurrentWord() {
   const noEl = document.getElementById("card-norwegian");
   const idEl = document.getElementById("card-indonesian");
 
-  // Auto font-size persis seperti MainActivity.kt
   const len = norwegian.length;
   let fontSize = "28px";
   if (len <= 6) fontSize = "54px";
@@ -372,12 +380,13 @@ function setStatusText(text) {
 
 function updateConfigStatusText() {
   const c = state.config;
-  const loopStr = c.loopEnabled ? `Loop: ${c.loopCount}x/kata` : "Loop: OFF";
+  const engStr = c.ttsEngine === "online" ? "Suara: Online NO" : "Suara: HP";
+  const loopStr = c.loopEnabled ? `Loop: ${c.loopCount}x` : "Loop: OFF";
   const autoStr = c.autoNextEnabled ? "Auto Next: ON" : "Auto Next: OFF";
-  const orderStr = c.randomOrder ? "Acak: ON" : "Urut: ON";
-  const speedStr = `Speed: ${c.speed}x`;
+  const orderStr = c.randomOrder ? "Acak" : "Urut";
+  const speedStr = `${c.speed}x`;
   document.getElementById("tts-config-status").textContent =
-    `${loopStr} | ${autoStr} | ${orderStr} | ${speedStr}`;
+    `${engStr} | ${loopStr} | ${autoStr} | ${orderStr} | ${speedStr}`;
 }
 
 function updateControlButtons() {
@@ -388,42 +397,35 @@ function updateControlButtons() {
   document.getElementById("btn-config").disabled = state.isPlaying;
 }
 
-// ==================== WEB SPEECH API (TTS) ====================
-function loadVoices() {
-  if (!("speechSynthesis" in window)) return;
-  const all = window.speechSynthesis.getVoices();
-  if (!all || all.length === 0) return;
-
-  state.voices = all;
-
-  // Pilih default suara Norwegia terbaik jika belum disetel
-  if (!state.config.voiceNoURI || !all.some((v) => v.voiceURI === state.config.voiceNoURI)) {
-    const bestNo = pickBestVoice(all, ["nb-no", "no-no", "nn-no", "nb", "no"]);
-    if (bestNo) state.config.voiceNoURI = bestNo.voiceURI;
-  }
-
-  // Pilih default suara Indonesia terbaik jika belum disetel
-  if (!state.config.voiceIdURI || !all.some((v) => v.voiceURI === state.config.voiceIdURI)) {
-    const bestId = pickBestVoice(all, ["id-id", "id"]);
-    if (bestId) state.config.voiceIdURI = bestId.voiceURI;
-  }
+// ==================== DETEKSI SUARA BROWSER ====================
+function isNorwegianVoice(v) {
+  const l = (v.lang || "").toLowerCase().replace("_", "-");
+  const n = (v.name || "").toLowerCase();
+  return (
+    l === "nb" ||
+    l === "no" ||
+    l === "nn" ||
+    l.startsWith("nb-") ||
+    l.startsWith("no-") ||
+    l.startsWith("nn-") ||
+    n.includes("norwegian") ||
+    n.includes("norsk") ||
+    n.includes("bokmål") ||
+    n.includes("bokmal")
+  );
 }
 
-function pickBestVoice(voices, langPrefixes) {
-  const matches = voices.filter((v) => {
-    const l = (v.lang || "").toLowerCase().replace("_", "-");
-    return langPrefixes.some((p) => l === p || l.startsWith(p + "-"));
-  });
-  if (matches.length === 0) return null;
-
-  // Prioritaskan suara Natural / Google / Microsoft
-  matches.sort((a, b) => scoreVoice(b) - scoreVoice(a));
-  return matches[0];
+function isIndonesianVoice(v) {
+  const l = (v.lang || "").toLowerCase().replace("_", "-");
+  const n = (v.name || "").toLowerCase();
+  return l === "id" || l.startsWith("id-") || n.includes("indonesian") || n.includes("indonesia");
 }
 
 function scoreVoice(v) {
   const name = (v.name || "").toLowerCase();
+  const lang = (v.lang || "").toLowerCase().replace("_", "-");
   let s = 0;
+  if (lang === "nb-no" || lang === "no-no") s += 15;
   if (name.includes("natural") || name.includes("online")) s += 50;
   if (name.includes("google")) s += 30;
   if (name.includes("microsoft")) s += 20;
@@ -431,24 +433,192 @@ function scoreVoice(v) {
   return s;
 }
 
-function speakOnce(text, langFallback, voiceURI, rate, mySession) {
-  return new Promise((resolve) => {
-    if (mySession !== state.sessionId) return resolve();
-    if (!("speechSynthesis" in window)) return resolve();
+function loadVoices() {
+  if (!("speechSynthesis" in window)) return;
+  const all = window.speechSynthesis.getVoices();
+  if (!all || all.length === 0) return;
 
+  state.voices = all;
+
+  // Hanya otomatis pilih suara Norwegia jika benar-benar tersedia di perangkat
+  const noMatches = all.filter(isNorwegianVoice).sort((a, b) => scoreVoice(b) - scoreVoice(a));
+  if (state.config.voiceNoURI && !all.some((v) => v.voiceURI === state.config.voiceNoURI)) {
+    state.config.voiceNoURI = "";
+  }
+  if (!state.config.voiceNoURI && noMatches.length > 0) {
+    state.config.voiceNoURI = noMatches[0].voiceURI;
+  }
+
+  const idMatches = all.filter(isIndonesianVoice).sort((a, b) => scoreVoice(b) - scoreVoice(a));
+  if (state.config.voiceIdURI && !all.some((v) => v.voiceURI === state.config.voiceIdURI)) {
+    state.config.voiceIdURI = "";
+  }
+  if (!state.config.voiceIdURI && idMatches.length > 0) {
+    state.config.voiceIdURI = idMatches[0].voiceURI;
+  }
+}
+
+// ==================== MESIN TTS 1: ONLINE NORWEGIA ASLI ====================
+async function unlockAudioElement() {
+  if (audioUnlocked) return;
+  try {
+    // WAV hening 44 byte untuk membuka kunci autoplay di Safari iOS & Chrome Android
+    ttsAudio.src =
+      "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+    await ttsAudio.play();
+    ttsAudio.pause();
+    ttsAudio.currentTime = 0;
+    audioUnlocked = true;
+  } catch (_) {}
+}
+
+function splitTextForTTS(text, maxLen = 165) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  const chunks = [];
+  let remaining = clean;
+  while (remaining.length > maxLen) {
+    let cut = -1;
+    // Prioritaskan potong di akhir kalimat atau koma
+    for (const sep of [". ", "! ", "? ", "; ", ": ", ", ", " "]) {
+      const idx = remaining.lastIndexOf(sep, maxLen);
+      if (idx > maxLen * 0.4) {
+        cut = idx + sep.length;
+        break;
+      }
+    }
+    if (cut === -1) cut = maxLen;
+    chunks.push(remaining.slice(0, cut).trim());
+    remaining = remaining.slice(cut).trim();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
+function playSingleAudioUrl(url, rate, mySession) {
+  return new Promise((resolve) => {
+    if (mySession !== state.sessionId) return resolve("aborted");
+
+    let settled = false;
+    const clampedRate = Math.min(2.0, Math.max(0.5, Number(rate) || 1.0));
+
+    const cleanup = () => {
+      ttsAudio.onended = null;
+      ttsAudio.onerror = null;
+      ttsAudio.onloadedmetadata = null;
+      ttsAudio.onplay = null;
+      if (state.audioAbort === abortFn) state.audioAbort = null;
+    };
+
+    const finish = (status) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      cleanup();
+      resolve(status);
+    };
+
+    const abortFn = () => {
+      try {
+        ttsAudio.pause();
+      } catch (_) {}
+      finish("aborted");
+    };
+
+    const applyRate = () => {
+      try {
+        ttsAudio.playbackRate = clampedRate;
+        ttsAudio.preservesPitch = true;
+        ttsAudio.mozPreservesPitch = true;
+        ttsAudio.webkitPreservesPitch = true;
+      } catch (_) {}
+    };
+
+    state.audioAbort = abortFn;
+
+    const timeoutId = setTimeout(() => {
+      try {
+        ttsAudio.pause();
+      } catch (_) {}
+      finish("error");
+    }, 18000);
+
+    ttsAudio.onloadedmetadata = applyRate;
+    ttsAudio.onplay = applyRate;
+    ttsAudio.onended = () => finish("ok");
+    ttsAudio.onerror = () => finish("error");
+
+    ttsAudio.src = url;
+    applyRate();
+
+    const playPromise = ttsAudio.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => finish("error"));
+    }
+  });
+}
+
+async function speakOnlineAudio(text, langCode, rate, mySession) {
+  if (!navigator.onLine) return false;
+  const chunks = splitTextForTTS(text);
+  if (chunks.length === 0) return true;
+
+  for (const chunk of chunks) {
+    if (mySession !== state.sessionId) return true;
+
+    const encoded = encodeURIComponent(chunk);
+    // Endpoint utama (tl=no untuk Norwegia Bokmål asli, tl=id untuk Indonesia)
+    const primaryUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${langCode}&q=${encoded}`;
+    let result = await playSingleAudioUrl(primaryUrl, rate, mySession);
+
+    if (result === "aborted") return true;
+
+    // Coba endpoint cadangan sekali jika gagal
+    if (result === "error" && mySession === state.sessionId) {
+      const altLang = langCode === "no" ? "nb" : langCode;
+      const backupUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${altLang}&q=${encoded}`;
+      result = await playSingleAudioUrl(backupUrl, rate, mySession);
+      if (result === "aborted") return true;
+      if (result === "error") return false;
+    }
+  }
+  return true;
+}
+
+// ==================== MESIN TTS 2: BROWSER (OFFLINE / FALLBACK) ====================
+async function speakWithBrowser(text, langType, voiceURI, rate, mySession) {
+  if (mySession !== state.sessionId) return;
+  if (!("speechSynthesis" in window)) return;
+
+  // Jeda 60ms setelah cancel agar Chrome Android tidak mereset pilihan suara
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
     try {
       window.speechSynthesis.cancel();
     } catch (_) {}
+    await interruptibleSleep(60, mySession);
+    if (mySession !== state.sessionId) return;
+  }
+
+  return new Promise((resolve) => {
+    if (mySession !== state.sessionId) return resolve();
 
     const utter = new SpeechSynthesisUtterance(text);
     activeUtterance = utter;
 
-    const chosen = state.voices.find((v) => v.voiceURI === voiceURI);
+    let chosen = voiceURI ? state.voices.find((v) => v.voiceURI === voiceURI) : null;
+    if (!chosen) {
+      const pool = state.voices.filter(langType === "no" ? isNorwegianVoice : isIndonesianVoice);
+      pool.sort((a, b) => scoreVoice(b) - scoreVoice(a));
+      chosen = pool[0] || null;
+    }
+
     if (chosen) {
       utter.voice = chosen;
       utter.lang = chosen.lang;
     } else {
-      utter.lang = langFallback;
+      utter.lang = langType === "no" ? "nb-NO" : "id-ID";
     }
 
     utter.rate = Math.min(2.0, Math.max(0.5, Number(rate) || 1.0));
@@ -458,23 +628,34 @@ function speakOnce(text, langFallback, voiceURI, rate, mySession) {
     const finish = () => {
       if (done) return;
       done = true;
+      clearTimeout(timer);
       activeUtterance = null;
       resolve();
     };
 
-    utter.onend = finish;
-    utter.onerror = finish;
-
-    // Fallback pengaman agar loop tidak pernah macet bila browser gagal memicu onend
     const maxWaitMs = Math.max(8000, (text.length * 180) / utter.rate + 5000);
     const timer = setTimeout(finish, maxWaitMs);
 
-    const origFinish = finish;
-    utter.onend = () => { clearTimeout(timer); origFinish(); };
-    utter.onerror = () => { clearTimeout(timer); origFinish(); };
+    utter.onend = finish;
+    utter.onerror = finish;
 
     window.speechSynthesis.speak(utter);
   });
+}
+
+// ==================== FUNGSI BICARA TERPADU ====================
+async function speakText(text, langType, cfg, mySession) {
+  if (mySession !== state.sessionId) return;
+
+  if (cfg.ttsEngine === "online") {
+    const langCode = langType === "no" ? "no" : "id";
+    const ok = await speakOnlineAudio(text, langCode, cfg.speed, mySession);
+    if (ok || mySession !== state.sessionId) return;
+    // Fallback otomatis ke suara browser jika offline / gagal memuat audio online
+  }
+
+  const voiceURI = langType === "no" ? cfg.voiceNoURI : cfg.voiceIdURI;
+  await speakWithBrowser(text, langType, voiceURI, cfg.speed, mySession);
 }
 
 function interruptibleSleep(ms, mySession) {
@@ -506,7 +687,7 @@ function waitForNextSignal(mySession) {
   });
 }
 
-// ==================== WAKE LOCK (BIAR LAYAR HP TIDAK MATI SAAT BELAJAR) ====================
+// ==================== WAKE LOCK ====================
 async function requestWakeLock() {
   try {
     if ("wakeLock" in navigator) {
@@ -528,9 +709,9 @@ function releaseWakeLock() {
 async function startPlayback() {
   if (state.isPlaying || state.items.length === 0) return;
 
-  if (!("speechSynthesis" in window)) {
-    alert("Browser ini tidak mendukung Web Speech API (TTS). Gunakan Chrome, Edge, atau Safari.");
-    return;
+  // Buka kunci audio langsung dalam klik user (wajib untuk iPhone/Android)
+  if (state.config.ttsEngine === "online") {
+    await unlockAudioElement();
   }
 
   loadVoices();
@@ -546,7 +727,6 @@ async function startPlayback() {
   const total = state.items.length;
   const startIdx = state.currentIndex;
 
-  // Bangun urutan pemutaran (Urut atau Acak)
   let order = [];
   if (state.config.randomOrder) {
     order.push(startIdx);
@@ -582,15 +762,15 @@ async function startPlayback() {
         setStatusText(`${pos + 1}/${order.length} • loop ${loopIdx + 1}/${loopsPerWord}`);
 
         // 1. Bacakan Bahasa Norwegia
-        await speakOnce(norwegian, "nb-NO", state.config.voiceNoURI, state.config.speed, mySession);
+        await speakText(norwegian, "no", state.config, mySession);
         if (mySession !== state.sessionId) break;
 
-        // Jeda 1 detik (sesuai MainActivity.kt)
+        // Jeda 1 detik
         await interruptibleSleep(1000, mySession);
         if (mySession !== state.sessionId) break;
 
         // 2. Bacakan Bahasa Indonesia
-        await speakOnce(indonesian, "id-ID", state.config.voiceIdURI, state.config.speed, mySession);
+        await speakText(indonesian, "id", state.config, mySession);
         if (mySession !== state.sessionId) break;
 
         // Jeda antar loop
@@ -601,7 +781,6 @@ async function startPlayback() {
 
       if (mySession !== state.sessionId) break;
 
-      // Mode Auto Next OFF: tunggu tombol Next
       if (!state.config.autoNextEnabled && pos < order.length - 1) {
         setStatusText(`Menunggu Next... (${pos + 1}/${order.length})`);
         await waitForNextSignal(mySession);
@@ -623,15 +802,22 @@ async function startPlayback() {
   }
 }
 
+function stopAudioAndSpeech() {
+  if (state.audioAbort) state.audioAbort();
+  try {
+    ttsAudio.pause();
+  } catch (_) {}
+  try {
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  } catch (_) {}
+}
+
 function stopPlayback(statusMessage = "Dihentikan") {
   state.sessionId++;
   state.isPlaying = false;
   state.isWaitingNext = false;
 
-  try {
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-  } catch (_) {}
-
+  stopAudioAndSpeech();
   if (state.sleepResolver) state.sleepResolver();
   if (state.nextResolver) state.nextResolver();
 
@@ -649,9 +835,8 @@ function openConfigModal() {
 }
 
 function closeConfigModal() {
-  try {
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-  } catch (_) {}
+  state.sessionId++;
+  stopAudioAndSpeech();
   document.getElementById("modal-config").classList.add("hidden");
 }
 
@@ -661,7 +846,6 @@ function renderConfigModal() {
   loopCheck.checked = draftConfig.loopEnabled;
   loopWrap.classList.toggle("hidden", !draftConfig.loopEnabled);
 
-  // Chips jumlah loop
   const loopChips = document.getElementById("cfg-loop-chips");
   loopChips.innerHTML = "";
   LOOP_OPTIONS.forEach((cnt) => {
@@ -676,14 +860,10 @@ function renderConfigModal() {
     loopChips.appendChild(btn);
   });
 
-  // Auto Next
   document.getElementById("cfg-autonext-enabled").checked = draftConfig.autoNextEnabled;
-
-  // Urutan
   document.getElementById("cfg-order-seq").classList.toggle("selected", !draftConfig.randomOrder);
   document.getElementById("cfg-order-rand").classList.toggle("selected", draftConfig.randomOrder);
 
-  // Kecepatan
   const speedChips = document.getElementById("cfg-speed-chips");
   speedChips.innerHTML = "";
   SPEED_OPTIONS.forEach((spd) => {
@@ -698,28 +878,49 @@ function renderConfigModal() {
     speedChips.appendChild(btn);
   });
 
-  // Dropdown suara
-  populateVoiceSelect("cfg-voice-no", ["nb", "no", "nn"], draftConfig.voiceNoURI);
-  populateVoiceSelect("cfg-voice-id", ["id"], draftConfig.voiceIdURI);
+  // Mesin suara
+  const isOnline = draftConfig.ttsEngine === "online";
+  document.getElementById("cfg-engine-online").classList.toggle("selected", isOnline);
+  document.getElementById("cfg-engine-browser").classList.toggle("selected", !isOnline);
+
+  const hintEl = document.getElementById("cfg-engine-hint");
+  hintEl.textContent = isOnline
+    ? "Menggunakan pelafalan Norwegia (Bokmål) asli di semua HP/PC. Otomatis beralih ke suara HP jika offline."
+    : "Menggunakan paket suara bawaan perangkat (bisa dipakai tanpa internet jika paket bahasa Norwegia sudah terpasang).";
+
+  const browserWrap = document.getElementById("cfg-browser-voices-wrap");
+  browserWrap.classList.toggle("hidden", isOnline);
+
+  if (!isOnline) {
+    const hasNorwegian = state.voices.some(isNorwegianVoice);
+    const warnEl = document.getElementById("cfg-voice-no-warning");
+    if (!hasNorwegian) {
+      warnEl.classList.remove("hidden");
+      warnEl.textContent =
+        "⚠️ Perangkat ini belum memiliki paket suara Norwegia (nb-NO). Gunakan mode 'Norwegia Asli (Online)' di atas, atau unduh bahasa Norwegia di Pengaturan HP → Text-to-Speech → Layanan Suara Google.";
+    } else {
+      warnEl.classList.add("hidden");
+    }
+
+    populateVoiceSelect("cfg-voice-no", isNorwegianVoice, draftConfig.voiceNoURI);
+    populateVoiceSelect("cfg-voice-id", isIndonesianVoice, draftConfig.voiceIdURI);
+  }
 }
 
-function populateVoiceSelect(selectId, preferredPrefixes, selectedURI) {
+function populateVoiceSelect(selectId, matchFn, selectedURI) {
   const sel = document.getElementById(selectId);
   sel.innerHTML = "";
 
-  const voices = state.voices;
-  if (!voices.length) {
-    const opt = document.createElement("option");
-    opt.value = "";
-    opt.textContent = "Default Browser";
-    sel.appendChild(opt);
-    return;
-  }
+  const autoOpt = document.createElement("option");
+  autoOpt.value = "";
+  autoOpt.textContent = "Otomatis (Cari bahasa yang cocok)";
+  if (!selectedURI) autoOpt.selected = true;
+  sel.appendChild(autoOpt);
 
-  const matched = voices.filter((v) => {
-    const l = (v.lang || "").toLowerCase();
-    return preferredPrefixes.some((p) => l.startsWith(p));
-  });
+  const voices = state.voices;
+  if (!voices.length) return;
+
+  const matched = voices.filter(matchFn).sort((a, b) => scoreVoice(b) - scoreVoice(a));
   const others = voices.filter((v) => !matched.includes(v));
 
   const addOptions = (arr, label) => {
@@ -736,7 +937,7 @@ function populateVoiceSelect(selectId, preferredPrefixes, selectedURI) {
     sel.appendChild(grp);
   };
 
-  addOptions(matched, "Disarankan");
+  addOptions(matched, "Bahasa Cocok (Disarankan)");
   addOptions(others, "Suara Lainnya");
 }
 
@@ -803,6 +1004,16 @@ function bindEvents() {
     renderConfigModal();
   });
 
+  document.getElementById("cfg-engine-online").addEventListener("click", () => {
+    draftConfig.ttsEngine = "online";
+    renderConfigModal();
+  });
+
+  document.getElementById("cfg-engine-browser").addEventListener("click", () => {
+    draftConfig.ttsEngine = "browser";
+    renderConfigModal();
+  });
+
   document.getElementById("cfg-voice-no").addEventListener("change", (e) => {
     draftConfig.voiceNoURI = e.target.value;
   });
@@ -812,11 +1023,16 @@ function bindEvents() {
   });
 
   document.getElementById("btn-test-voice").addEventListener("click", async () => {
+    if (draftConfig.ttsEngine === "online") {
+      await unlockAudioElement();
+    }
     state.sessionId++;
     const testSession = state.sessionId;
-    await speakOnce("Hei, hvordan går det?", "nb-NO", draftConfig.voiceNoURI, draftConfig.speed, testSession);
+    stopAudioAndSpeech();
+
+    await speakText("Hei, hvordan går det med deg i dag?", "no", draftConfig, testSession);
     await interruptibleSleep(600, testSession);
-    await speakOnce("Halo, apa kabar?", "id-ID", draftConfig.voiceIdURI, draftConfig.speed, testSession);
+    await speakText("Halo, bagaimana kabarmu hari ini?", "id", draftConfig, testSession);
   });
 
   document.getElementById("btn-cfg-cancel").addEventListener("click", closeConfigModal);
@@ -855,7 +1071,6 @@ async function init() {
     if (state.meta) finishSplash();
   });
 
-  // Muat metadata database paralel dengan Splash Screen (2.5 detik)
   await Promise.all([
     loadDatabaseMeta(),
     new Promise((resolve) => setTimeout(resolve, 2500)),
