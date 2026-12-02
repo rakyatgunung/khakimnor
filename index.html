@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
   <meta name="theme-color" content="#0D0D0D" id="meta-theme-color" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -184,20 +185,28 @@
 
         <hr class="divider" />
 
-        <!-- Pilihan Suara Browser -->
+        <!-- Mesin Suara -->
         <div class="setting-block">
-          <div class="setting-label">Suara Norwegia (Browser):</div>
-          <select id="cfg-voice-no" class="voice-select"></select>
+          <div class="setting-label">Mesin suara pelafalan:</div>
+          <div class="chip-row wrap">
+            <button type="button" class="chip" id="cfg-engine-online">🌐 Norwegia Asli (Online)</button>
+            <button type="button" class="chip" id="cfg-engine-browser">📱 Bawaan HP (Offline)</button>
+          </div>
+          <div id="cfg-engine-hint" class="setting-hint" style="margin-top: 6px;"></div>
 
-          <div class="setting-label" style="margin-top: 10px;">Suara Indonesia (Browser):</div>
-          <select id="cfg-voice-id" class="voice-select"></select>
+          <div id="cfg-browser-voices-wrap" class="sub-setting hidden">
+            <div id="cfg-voice-no-warning" class="voice-warning hidden"></div>
+
+            <div class="setting-label" style="margin-top: 10px;">Suara Norwegia (Browser):</div>
+            <select id="cfg-voice-no" class="voice-select"></select>
+
+            <div class="setting-label" style="margin-top: 10px;">Suara Indonesia (Browser):</div>
+            <select id="cfg-voice-id" class="voice-select"></select>
+          </div>
 
           <button type="button" id="btn-test-voice" class="test-voice-btn">
             🔊 Tes Suara Norwegia → Indonesia
           </button>
-          <div class="setting-hint" style="margin-top: 6px;">
-            Tips: Browser Microsoft Edge atau Chrome di HP/PC memiliki suara Norwegia &amp; Indonesia yang paling natural.
-          </div>
         </div>
       </div>
 
