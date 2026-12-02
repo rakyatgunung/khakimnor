@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0D0D0D" id="meta-theme-color" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="KhakimNOR" />
+  <title>KhakimNOR — TTS Flashcard Norwegia → Indonesia</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- ==================== SPLASH SCREEN ==================== -->
+    <section id="screen-splash" class="screen active">
+      <div class="splash-content">
+        <div class="splash-icon-wrap">
+          <div class="splash-glow"></div>
+          <img
+            src="icon.png"
+            alt="KhakimNOR Icon"
+            class="splash-img"
+            onerror="this.style.display='none'; document.getElementById('splash-emoji-fallback').style.display='block';"
+          />
+          <div id="splash-emoji-fallback" class="splash-emoji" style="display: none;">🇳🇴</div>
+        </div>
+        <h1 class="splash-title">KhakimNOR</h1>
+        <p class="splash-subtitle">TTS Flashcard Norwegia → Indonesia</p>
+        <p class="splash-skip">Ketuk di mana saja untuk lewati</p>
+      </div>
+    </section>
+
+    <!-- ==================== LOADING SCREEN ==================== -->
+    <section id="screen-loading" class="screen">
+      <div class="loading-content">
+        <div class="loading-flag">🇳🇴</div>
+        <h2 class="loading-title">KhakimNOR</h2>
+        <p class="loading-subtitle">TTS Flashcard Norwegia → Indonesia</p>
+        <div class="loading-status-row">
+          <span id="loading-status-text">Memuat database</span>
+          <span class="loading-dots">
+            <span class="dot dot-1">●</span>
+            <span class="dot dot-2">●</span>
+            <span class="dot dot-3">●</span>
+          </span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-bar"></div>
+        </div>
+        <p class="loading-quote">🇳🇴 Lykke til! (Semoga berhasil!)</p>
+      </div>
+    </section>
+
+    <!-- ==================== BIDANG SCREEN ==================== -->
+    <section id="screen-bidang" class="screen">
+      <header class="top-bar">
+        <h1 class="top-title">📚 Pilih Bidang</h1>
+        <button class="icon-btn theme-toggle" aria-label="Ganti Tema">☀️</button>
+      </header>
+      <div id="bidang-stats" class="sub-caption"></div>
+      <div id="bidang-list" class="card-list"></div>
+    </section>
+
+    <!-- ==================== TEMA SCREEN ==================== -->
+    <section id="screen-tema" class="screen">
+      <header class="top-bar">
+        <div class="top-left">
+          <button class="icon-btn back-btn" id="btn-back-bidang" aria-label="Kembali">←</button>
+          <h1 class="top-title" id="tema-header-title">📖 Bidang</h1>
+        </div>
+        <button class="icon-btn theme-toggle" aria-label="Ganti Tema">☀️</button>
+      </header>
+      <p class="sub-caption">Pilih Tema</p>
+      <input
+        type="search"
+        id="tema-search"
+        class="search-input"
+        placeholder="🔍 Cari tema..."
+        autocomplete="off"
+      />
+      <div id="tema-list" class="card-list scrollable"></div>
+    </section>
+
+    <!-- ==================== JENIS SCREEN ==================== -->
+    <section id="screen-jenis" class="screen">
+      <header class="top-bar">
+        <div class="top-left">
+          <button class="icon-btn back-btn" id="btn-back-tema" aria-label="Kembali">←</button>
+          <h1 class="top-title clamp-title" id="jenis-header-title">📝 Tema</h1>
+        </div>
+        <button class="icon-btn theme-toggle" aria-label="Ganti Tema">☀️</button>
+      </header>
+      <p class="sub-caption">Pilih Jenis</p>
+      <div id="jenis-list" class="card-list"></div>
+    </section>
+
+    <!-- ==================== TTS SCREEN ==================== -->
+    <section id="screen-tts" class="screen">
+      <header class="top-bar">
+        <div class="top-left">
+          <button class="icon-btn back-btn" id="btn-back-jenis" aria-label="Kembali">←</button>
+          <div class="tts-header-meta">
+            <div class="tts-tema-label" id="tts-tema-title">Tema</div>
+            <div class="tts-jenis-label" id="tts-jenis-title">Jenis</div>
+          </div>
+        </div>
+        <button class="icon-btn theme-toggle" aria-label="Ganti Tema">☀️</button>
+      </header>
+
+      <main class="flashcard-area">
+        <div id="card-norwegian" class="word-norwegian">...</div>
+        <div id="card-indonesian" class="word-indonesian">...</div>
+      </main>
+
+      <div class="tts-status-area">
+        <div id="tts-status-text" class="status-text">Siap! Tekan Mulai</div>
+        <div id="tts-config-status" class="config-status"></div>
+      </div>
+
+      <footer class="tts-controls">
+        <button id="btn-start" class="ctrl-btn btn-green">▶️ Mulai</button>
+        <button id="btn-next" class="ctrl-btn btn-blue" disabled>⏭ Next</button>
+        <button id="btn-stop" class="ctrl-btn btn-red" disabled>⏹ Stop</button>
+        <button id="btn-config" class="ctrl-btn btn-yellow">⚙️ Atur</button>
+      </footer>
+    </section>
+
+  </div>
+
+  <!-- ==================== MODAL KONFIGURASI ==================== -->
+  <div id="modal-config" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h2 class="modal-title">⚙️ Konfigurasi</h2>
+
+      <div class="modal-body">
+        <!-- Loop -->
+        <div class="setting-row">
+          <span>Loop per kata</span>
+          <label class="switch">
+            <input type="checkbox" id="cfg-loop-enabled" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div id="cfg-loop-count-wrap" class="sub-setting hidden">
+          <div class="setting-label">Jumlah loop per kata:</div>
+          <div id="cfg-loop-chips" class="chip-row horizontal-scroll"></div>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- Auto Next -->
+        <div class="setting-row">
+          <div>
+            <div>Auto Next</div>
+            <div class="setting-hint">Kalau OFF: tunggu tombol Next</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-autonext-enabled" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- Urutan -->
+        <div class="setting-block">
+          <div class="setting-label">Urutan kata:</div>
+          <div class="chip-row">
+            <button type="button" class="chip" id="cfg-order-seq">📋 Urut list</button>
+            <button type="button" class="chip" id="cfg-order-rand">🎲 Acak</button>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- Kecepatan -->
+        <div class="setting-block">
+          <div class="setting-label">Kecepatan suara:</div>
+          <div id="cfg-speed-chips" class="chip-row wrap"></div>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- Pilihan Suara Browser -->
+        <div class="setting-block">
+          <div class="setting-label">Suara Norwegia (Browser):</div>
+          <select id="cfg-voice-no" class="voice-select"></select>
+
+          <div class="setting-label" style="margin-top: 10px;">Suara Indonesia (Browser):</div>
+          <select id="cfg-voice-id" class="voice-select"></select>
+
+          <button type="button" id="btn-test-voice" class="test-voice-btn">
+            🔊 Tes Suara Norwegia → Indonesia
+          </button>
+          <div class="setting-hint" style="margin-top: 6px;">
+            Tips: Browser Microsoft Edge atau Chrome di HP/PC memiliki suara Norwegia &amp; Indonesia yang paling natural.
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="btn-cfg-cancel" class="text-btn">Batal</button>
+        <button type="button" id="btn-cfg-save" class="text-btn primary">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
