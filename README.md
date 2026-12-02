@@ -1,0 +1,2 @@
+# khakimnor
+to learn norwegian
